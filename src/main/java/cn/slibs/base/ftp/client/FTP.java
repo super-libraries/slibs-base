@@ -126,8 +126,7 @@ public class FTP extends BaseFTP {
     @Override
     public void down(String filePath, OutputStream os) throws Exception {
         FTPFileType ftpFileType = fileType(filePath);
-        if (ftpFileType == NON_EXIST || ftpFileType == DIR)
-            throw new RuntimeException(ftpConfig.getServerInfo() + "--" + filePath + " >>> 路径不存在或不是一个文件！");
+        checkArgument(ftpFileType == NON_EXIST || ftpFileType == DIR, MESSAGE_TEMPLATE, serverInfo, filePath, "路径不存在或不是一个文件！");
 
         ftp.retrieveFile(encodeD2C(filePath), os);
     }
@@ -136,13 +135,12 @@ public class FTP extends BaseFTP {
     @Override
     public InputStream down(String filePath) throws Exception {
         FTPFileType ftpFileType = fileType(filePath);
-        if (ftpFileType == NON_EXIST || ftpFileType == DIR)
-            throw new RuntimeException(ftpConfig.getServerInfo() + "--" + filePath + " >>> 路径不存在或不是一个文件！");
+        checkArgument(ftpFileType == NON_EXIST || ftpFileType == DIR, MESSAGE_TEMPLATE, serverInfo, filePath, "路径不存在或不是一个文件！");
 
         MultiByteArrayOutputStream byteOs = new MultiByteArrayOutputStream();
-        if (!ftp.retrieveFile(encodeD2C(filePath), byteOs)) {
-            throw new IOException(filePath + " retrieveFile fail.");
-        }
+        boolean success = ftp.retrieveFile(encodeD2C(filePath), byteOs);
+        checkState(!success, MESSAGE_TEMPLATE, serverInfo, filePath, "下载文件失败！");
+
         return new MultiByteArrayInputStream(byteOs.toByteArrays());
     }
 

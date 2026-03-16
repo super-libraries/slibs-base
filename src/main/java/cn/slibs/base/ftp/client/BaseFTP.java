@@ -9,6 +9,7 @@ import cn.slibs.base.ftp.base.FTPType;
 import cn.slibs.base.misc.Const;
 import cn.slibs.base.utils.FilesUtils;
 import cn.slibs.base.utils.StringTool;
+import com.iofairy.except.GeneralException;
 import com.iofairy.falcon.fs.FilePath;
 import com.iofairy.falcon.fs.PathInfo;
 import com.iofairy.falcon.io.MultiByteArrayInputStream;
@@ -55,15 +56,17 @@ public abstract class BaseFTP implements UnifiedFTP {
     protected ChannelSftp sftp;
     protected FTPClient ftp;
     protected FTPSClient ftps;
+    /* 消息模板 */
+    public static final String MESSAGE_TEMPLATE = "${serverInfo} >>> \"${filePath}\"---${message}";
+
 
     @Override
     public boolean copy(String srcFilePath, String destFilePath, String ingSuff, String failSuff) throws Exception {
         // ftp文件是否存在判断
-        FTPFileType ftpFileType = fileType(srcFilePath);
-
-        checkArgument(ftpFileType == NON_EXIST || ftpFileType == DIR, serverInfo + "--" + srcFilePath + " >>> 此文件不存在或指向一个目录！");
-        FTPFileType ftpFileType1 = fileType(destFilePath);
-        checkArgument(ftpFileType1 != NON_EXIST, serverInfo + "--" + destFilePath + " >>> 已经存在此文件或目录，请先删除再复制！");
+        FTPFileType srcFileType = fileType(srcFilePath);
+        checkArgument(srcFileType == NON_EXIST || srcFileType == DIR, MESSAGE_TEMPLATE, serverInfo, srcFilePath, "此文件不存在或指向一个目录！");
+        FTPFileType destFileType = fileType(destFilePath);
+        checkArgument(destFileType != NON_EXIST, MESSAGE_TEMPLATE, serverInfo, destFilePath, "已经存在此文件或目录，请先删除再复制！");
 
         mkParentDirs(destFilePath);
         if (ftpConfig.getFtpType() == FTPType.FTP || ftpConfig.getFtpType() == FTPType.FTPS) {
@@ -144,7 +147,7 @@ public abstract class BaseFTP implements UnifiedFTP {
     boolean mkDirs(String dirPath, FTPType ftpType) throws Exception {
         PathInfo pathInfo = FilePath.info(dirPath);
 
-        checkArgument(pathInfo == null || !pathInfo.isHasRoot(), serverInfo + "--" + dirPath + " >>> 不是有效的文件夹“绝对路径”……");
+        checkArgument(pathInfo == null || !pathInfo.isHasRoot(), MESSAGE_TEMPLATE, serverInfo, dirPath, "不是合法的文件夹“绝对路径”！");
 
         dirPath = pathInfo.getFullPath();
 
@@ -181,7 +184,7 @@ public abstract class BaseFTP implements UnifiedFTP {
                 Try.sleep(50);      // 高并发有可能创建失败，但其实可能由其他线程创建完成，延迟一点时间，再次判断
                 boolean cd = cd(dirPath);
                 if (!cd && retryCounts > 0) {
-                    log.warn(serverInfo + "--" + dirPath + ">>> 正在尝试重新创建文件夹(retry_mkdir_again)，剩余尝试次数：" + retryCounts);
+                    log.warn("{} >>> \"{}\"---正在尝试重新创建文件夹(retry_mkdir_again)，剩余尝试次数：{}", serverInfo, dirPath, retryCounts);
                     return mkDir(dirPath, retryCounts - 1, ftpType);
                 } else {
                     return cd;
@@ -198,7 +201,7 @@ public abstract class BaseFTP implements UnifiedFTP {
         if (S.isBlank(failSuff)) failSuff = Const.FAIL;
 
         FTPFileType ftpFileType = fileType(ftpFilePath);
-        checkArgument(ftpFileType == NON_EXIST, serverInfo + "--" + ftpFilePath + " >>> 文件不存在！");
+        checkArgument(ftpFileType == NON_EXIST, MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "下载的文件不存在！");
 
         File file = new File(localFilePath);
         FilesUtils.mkParentDirs(file);
@@ -215,7 +218,7 @@ public abstract class BaseFTP implements UnifiedFTP {
             if (!ingSuff.equals(failSuff)) {
                 FilesUtils.rename(ingLocalPath, failLocalPath);
             }
-            throw new Exception(serverInfo + "--" + ftpFilePath + " >>> 下载失败！", e);
+            throw new GeneralException(e, MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "下载失败！");
         }
 
         /*
@@ -229,14 +232,14 @@ public abstract class BaseFTP implements UnifiedFTP {
     long upload(String localFilePath, String ftpFilePath, String ingSuff, String failSuff, FTPType ftpType) throws Exception {
         // 本地文件是否存在判断
         File file = new File(localFilePath);
-        checkArgument(!file.exists(), "${?} >>> 待上传的本地文件：[${?}]不存在！", serverInfo, localFilePath);
+        checkArgument(!file.exists(), MESSAGE_TEMPLATE, serverInfo, localFilePath, "待上传的本地文件不存在！");
 
         InputStream is = null;
         try {
             is = Files.newInputStream(Paths.get(localFilePath));
             return upload(is, ftpFilePath, ingSuff, failSuff, ftpType);
         } catch (Exception e) {
-            throw new RuntimeException(serverInfo + "--" + localFilePath + " >>> 上传失败！", e);
+            throw new GeneralException(e, MESSAGE_TEMPLATE, serverInfo, localFilePath, "上传失败！");
         } finally {
             Close.close(is);
         }
@@ -249,13 +252,13 @@ public abstract class BaseFTP implements UnifiedFTP {
         // ftp文件是否存在判断
         FTPFileType ftpFileType = fileType(ftpFilePath);
 
-        checkArgument(ftpFileType != NON_EXIST, serverInfo + "--" + ftpFilePath + " >>> 此文件或目录不存在！");
+        checkArgument(ftpFileType != NON_EXIST, MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "ftp上此文件或目录已存在，请删除再上传！");
 
         // ftp上创建父路径
         PathInfo ftpPathInfo = FilePath.info(ftpFilePath);
-        checkArgument(ftpPathInfo == null || !ftpPathInfo.isHasRoot(), serverInfo + "--" + ftpFilePath + " >>> 不是有效的“绝对路径”");
+        checkArgument(ftpPathInfo == null || !ftpPathInfo.isHasRoot(), MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "不是合法的“绝对路径”！");
         boolean mkdirs = mkDirs(ftpPathInfo.getParentPath());
-        checkState(!mkdirs, serverInfo + "--" + ftpFilePath + " >>> 创建此文件的父目录失败！");
+        checkState(!mkdirs, MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "创建此文件的父目录失败！");
 
         String ingFtpPath = ftpFilePath + ingSuff;
         String failFtpPath = ftpFilePath + failSuff;
@@ -272,7 +275,7 @@ public abstract class BaseFTP implements UnifiedFTP {
                 rename(ingFtpPath, failFtpPath);
             }
 
-            throw new Exception(serverInfo + "--" + ftpFilePath + " >>> 上传失败！", e);
+            throw new GeneralException(e, MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "上传失败！");
         }
         Close.close(is);
 
@@ -365,8 +368,12 @@ public abstract class BaseFTP implements UnifiedFTP {
         try {
             ftp = new FTPClient();
             ftp.setConnectTimeout(ftpConfig.getConnectTimeout());
-            ftp.setDataTimeout(Duration.ofMillis((long) ftpConfig.getDataTimeout()));
+            ftp.setDataTimeout(Duration.ofMillis(ftpConfig.getDataTimeout()));
             ftp.connect(ftpConfig.getIp(), ftpConfig.getPort());
+            if (ftpConfig.getProtocolCommandListener() != null) {
+                ftp.addProtocolCommandListener(ftpConfig.getProtocolCommandListener());
+            }
+
             ftp.login(ftpConfig.getUsername(), ftpConfig.getPassword());
             int reply = ftp.getReplyCode();
             if (!FTPReply.isPositiveCompletion(reply)) {
@@ -384,9 +391,6 @@ public abstract class BaseFTP implements UnifiedFTP {
             ftp.setFileTransferMode(ftpConfig.getFileTransferMode());
             ftp.setFileType(ftpConfig.getFileType());
             ftp.setControlEncoding(ftpConfig.getControlEncoding());
-            if (ftpConfig.getProtocolCommandListener() != null) {
-                ftp.addProtocolCommandListener(ftpConfig.getProtocolCommandListener());
-            }
 
             return ftp;
         } catch (Exception e) {
@@ -420,8 +424,12 @@ public abstract class BaseFTP implements UnifiedFTP {
             }
 
             ftps.setConnectTimeout(ftpConfig.getConnectTimeout());
-            ftps.setDataTimeout(Duration.ofMillis((long) ftpConfig.getDataTimeout()));
+            ftps.setDataTimeout(Duration.ofMillis(ftpConfig.getDataTimeout()));
             ftps.connect(ftpConfig.getIp(), ftpConfig.getPort());
+            if (ftpConfig.getProtocolCommandListener() != null) {
+                ftps.addProtocolCommandListener(ftpConfig.getProtocolCommandListener());
+            }
+
             ftps.login(ftpConfig.getUsername(), ftpConfig.getPassword());
             int reply = ftps.getReplyCode();
             if (!FTPReply.isPositiveCompletion(reply)) {
@@ -442,9 +450,6 @@ public abstract class BaseFTP implements UnifiedFTP {
             ftps.setFileTransferMode(ftpConfig.getFileTransferMode());
             ftps.setFileType(ftpConfig.getFileType());
             ftps.setControlEncoding(ftpConfig.getControlEncoding());
-            if (ftpConfig.getProtocolCommandListener() != null) {
-                ftps.addProtocolCommandListener(ftpConfig.getProtocolCommandListener());
-            }
 
             return ftps;
         } catch (Exception e) {

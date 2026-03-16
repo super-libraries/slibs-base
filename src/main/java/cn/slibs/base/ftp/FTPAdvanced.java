@@ -7,6 +7,7 @@ import cn.slibs.base.ftp.client.FTP;
 import cn.slibs.base.ftp.client.SFTP;
 import cn.slibs.base.misc.Const;
 import cn.slibs.base.utils.FilesUtils;
+import com.iofairy.except.GeneralException;
 import com.iofairy.falcon.fs.FilePath;
 import com.iofairy.falcon.fs.PathInfo;
 import com.iofairy.lambda.RT0;
@@ -19,6 +20,7 @@ import org.apache.commons.net.ftp.FTPClient;
 import java.io.*;
 
 import static cn.slibs.base.ftp.base.FTPFileType.FILE;
+import static com.iofairy.validator.Preconditions.*;
 
 /**
  * FTP高级操作
@@ -72,6 +74,9 @@ public class FTPAdvanced {
                                        String ingSuff,
                                        String failSuff,
                                        RT0<UnifiedFTP, Exception> createClientAction) throws Exception {
+        checkHasBlank(args(localFilePath, ftpFilePath, ingSuff, failSuff), args("localFilePath", "ftpFilePath", "ingSuff", "failSuff"));
+        checkNullNPE(createClientAction);
+
         // 本地文件是否存在判断
         File file = new File(localFilePath);
 
@@ -91,27 +96,20 @@ public class FTPAdvanced {
                 unifiedFTP = createClientAction.$();
                 String serverInfo = unifiedFTP.getFTPConfig().getServerInfo();
 
-                if (!file.exists()) {
-                    throw new RuntimeException(serverInfo + ">>> 待上传的本地文件：[" + localFilePath + "]不存在！");
-                }
+                /* 校验文件是否存在 */
+                checkState(!file.exists() || file.isDirectory(), BaseFTP.MESSAGE_TEMPLATE, serverInfo, localFilePath, "待上传的本地文件不存在！");
 
                 if (deleteWithSuffixWhenExist) {
                     boolean delete1 = unifiedFTP.delete(ingFtpPath);
                     boolean delete2 = unifiedFTP.delete(failFtpPath);
+                    checkState(!delete1, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ingFtpPath, "ftp临时文件删除失败！");
+                    checkState(!delete2, BaseFTP.MESSAGE_TEMPLATE, serverInfo, failFtpPath, "ftp临时文件删除失败！");
 
-                    if (!delete1) throw new RuntimeException(serverInfo + ">>> ftp文件：[" + ingFtpPath + "]删除失败！");
-                    if (!delete2) throw new RuntimeException(serverInfo + ">>> ftp文件：[" + failFtpPath + "]删除失败！");
-                } else {
-                    // failFtpPath 在续传过程中再重命名
-                    // FtpFileType ftpFileType = unifiedFTP.fileType(failFtpPath);
-                    // if (ftpFileType == FILE) {
-                    //     unifiedFTP.rename(failFtpPath, ingFtpPath);
-                    // }
                 }
 
                 if (deleteWhenExist) {
                     boolean delete = unifiedFTP.delete(ftpFilePath);
-                    if (!delete) throw new RuntimeException(serverInfo + ">>> ftp文件：[" + ftpFilePath + "]删除失败！");
+                    checkState(!delete, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "ftp文件删除失败！");
                 } else {
                     long length = file.length();    // 本地文件大小
                     FTPFileInfo info = unifiedFTP.fileInfo(ftpFilePath);
@@ -124,7 +122,7 @@ public class FTPAdvanced {
                             return true;
                         } else {
                             boolean rename = unifiedFTP.rename(ftpFilePath, ingFtpPath);
-                            if (!rename) throw new RuntimeException(serverInfo + ">>> ftp文件：[" + ftpFilePath + "]重命名" + ingSuff + "失败！");
+                            checkState(!rename, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "ftp文件重命名" + ingSuff + "失败！");
                         }
                     }
                 }
@@ -157,15 +155,14 @@ public class FTPAdvanced {
                 FTPFileType ftpFileType = unifiedFTP.fileType(failFtpPath);
                 if (ftpFileType == FILE) {
                     boolean rename = unifiedFTP.rename(failFtpPath, ingFtpPath);
-                    if (!rename) throw new RuntimeException(serverInfo + ">>> ftp文件：[" + failFtpPath + "]重命名" + ingSuff + "失败！");
+                    checkState(!rename, BaseFTP.MESSAGE_TEMPLATE, serverInfo, failFtpPath, "ftp文件重命名" + ingSuff + "失败！");
                 }
 
                 // ftp上创建父路径
                 PathInfo ftpPathInfo = FilePath.info(ingFtpPath);
-                if (ftpPathInfo == null || !ftpPathInfo.isHasRoot())
-                    throw new RuntimeException(serverInfo + "---" + ingFtpPath + " >>> 不是有效的“绝对路径”");
+                checkArgument(ftpPathInfo == null || !ftpPathInfo.isHasRoot(), BaseFTP.MESSAGE_TEMPLATE, serverInfo, ingFtpPath, "不是合法的“绝对路径”！");
                 boolean mkdirs = unifiedFTP.mkDirs(ftpPathInfo.getParentPath());
-                if (!mkdirs) throw new RuntimeException(serverInfo + "---" + ingFtpPath + " >>> 创建此文件的父目录失败！");
+                checkState(!mkdirs, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ingFtpPath, "创建此文件的父目录失败！");
 
                 long ftpFileSize = 0;           // ftp文件大小
 
@@ -184,10 +181,10 @@ public class FTPAdvanced {
                     inputStream.skip(ftpFileSize);
                     try {
                         boolean appendFileSuccess = ftpClient.appendFile(((BaseFTP) unifiedFTP).encodeD2C(ingFtpPath), inputStream);
-                        if (!appendFileSuccess) throw new RuntimeException();
+                        checkState(!appendFileSuccess, "ftp追加内容失败！");
                     } catch (Exception e) {
                         unifiedFTP.rename(ingFtpPath, failFtpPath);
-                        throw new Exception(serverInfo + "---" + ftpFilePath + " >>> 上传失败！", e);
+                        throw new GeneralException(e, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "上传失败！");
                     }
                 } else {
                     SFTP sftp = (SFTP) unifiedFTP;
@@ -197,7 +194,7 @@ public class FTPAdvanced {
                         sftpClient.put(inputStream, ingFtpPath, ChannelSftp.RESUME);
                     } catch (Exception e) {
                         unifiedFTP.rename(ingFtpPath, failFtpPath);
-                        throw new Exception(serverInfo + "---" + ftpFilePath + " >>> 上传失败！", e);
+                        throw new GeneralException(e, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "上传失败！");
                     }
                 }
                 unifiedFTP.rename(ingFtpPath, ftpFilePath);
@@ -205,7 +202,7 @@ public class FTPAdvanced {
                 success = true;
             } catch (Exception e) {
                 Try.sleep(5000);
-                log.warn("{} >>> 上传文件到FTP失败，正在尝试续传，剩余续传次数：{}", serverInfo, (retryTimes + 1));
+                log.warn("{} >>> \"{}\"---上传文件到FTP失败，正在尝试续传，剩余续传次数：{}", serverInfo, localFilePath, (retryTimes + 1));
                 if (retryTimes < 0) {
                     throw e;
                 }
@@ -245,8 +242,8 @@ public class FTPAdvanced {
      * @param ftpFilePath               远程FTP/SFTP文件路径
      * @param localFilePath             本地文件路径
      * @param retryTimes                尝试次数
-     * @param deleteWhenExist           如果远程FTP/SFTP文件已经存在，是否删除
-     * @param deleteWithSuffixWhenExist 如果远程FTP/SFTP已经存在临时文件，是否删除
+     * @param deleteWhenExist           如果本地文件已经存在，是否删除
+     * @param deleteWithSuffixWhenExist 如果本地已经存在临时文件，是否删除
      * @param ingSuff                   文件传输进行中的后缀名
      * @param failSuff                  文件传输失败的后续名
      * @param createClientAction        创建FTP/SFTP客户端的方法
@@ -261,6 +258,8 @@ public class FTPAdvanced {
                                      String ingSuff,
                                      String failSuff,
                                      RT0<UnifiedFTP, Exception> createClientAction) throws Exception {
+        checkHasBlank(args(ftpFilePath, localFilePath, ingSuff, failSuff), args("ftpFilePath", "localFilePath", "ingSuff", "failSuff"));
+        checkNullNPE(createClientAction);
 
         UnifiedFTP unifiedFTP = null;
 
@@ -284,37 +283,34 @@ public class FTPAdvanced {
                 unifiedFTP = createClientAction.$();
                 String serverInfo = unifiedFTP.getFTPConfig().getServerInfo();
 
+                FTPFileInfo info = unifiedFTP.fileInfo(ftpFilePath);
+                /* 校验文件是否存在 */
+                checkArgument(info == null || info.getFtpFileType() != FILE, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "ftp文件不存在或不是文件类型！");
+
                 if (deleteWithSuffixWhenExist) {
                     boolean delete1 = FilesUtils.delete(ingLocalPath);
                     boolean delete2 = FilesUtils.delete(failLocalPath);
-
-                    if (!delete1) throw new RuntimeException(serverInfo + ">>> 本地文件：[" + ingLocalPath + "]删除失败！");
-                    if (!delete2) throw new RuntimeException(serverInfo + ">>> 本地文件：[" + failLocalPath + "]删除失败！");
+                    checkState(!delete1, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ingLocalPath, "本地临时文件删除失败！");
+                    checkState(!delete2, BaseFTP.MESSAGE_TEMPLATE, serverInfo, failLocalPath, "本地临时文件删除失败！");
                 }
 
                 if (deleteWhenExist) {
                     boolean delete = FilesUtils.delete(localFilePath);
-                    if (!delete) throw new RuntimeException(serverInfo + ">>> 本地文件：[" + localFilePath + "]删除失败！");
+                    checkState(!delete, BaseFTP.MESSAGE_TEMPLATE, serverInfo, localFilePath, "本地文件删除失败！");
                 } else {
-                    FTPFileInfo info = unifiedFTP.fileInfo(ftpFilePath);
-
-                    if (info != null && info.getFtpFileType() == FILE) {
-                        ftpLength = info.getFileSize();    // 远程文件大小
-                        long localLength = 0;
-                        if (localFile.exists()) {
-                            localLength = localFile.length();
-                        }
-                        /*
-                         本地文件大小与FTP服务器文件大小一致，直接返回成功
-                         */
-                        if (localLength == ftpLength) {
-                            return true;
-                        } else {
-                            boolean rename = localFile.renameTo(ingFile);
-                            if (!rename) throw new RuntimeException(serverInfo + ">>> 本地文件：[" + localFilePath + "]重命名" + ingSuff + "失败！");
-                        }
+                    ftpLength = info.getFileSize();    // 远程文件大小
+                    long localLength = 0;
+                    if (localFile.exists()) {
+                        localLength = localFile.length();
+                    }
+                    /*
+                     本地文件大小与FTP服务器文件大小一致，直接返回成功
+                     */
+                    if (localLength == ftpLength) {
+                        return true;
                     } else {
-                        deleteException = new RuntimeException(serverInfo + ">>> ftp文件：[" + ftpFilePath + "]不存在或不是文件类型！");
+                        boolean rename = localFile.renameTo(ingFile);
+                        checkState(!rename, BaseFTP.MESSAGE_TEMPLATE, serverInfo, localFilePath, "本地文件重命名" + ingSuff + "失败！");
                     }
                 }
                 break;
@@ -345,7 +341,7 @@ public class FTPAdvanced {
                  */
                 if (failFile.exists() && failFile.isFile()) {
                     boolean rename = failFile.renameTo(ingFile);
-                    if (!rename) throw new RuntimeException(serverInfo + ">>> 本地文件：[" + failLocalPath + "]重命名" + ingSuff + "失败！");
+                    checkState(!rename, BaseFTP.MESSAGE_TEMPLATE, serverInfo, failLocalPath, "本地文件重命名" + ingSuff + "失败！");
                 }
 
                 FilesUtils.mkParentDirs(ingFile);
@@ -363,13 +359,13 @@ public class FTPAdvanced {
                     FTPClient ftpClient = (FTPClient) ftp.getRawClient();
                     ftpClient.setRestartOffset(localLength);
                     try {
-                        if (!ftpClient.retrieveFile(((BaseFTP) unifiedFTP).encodeD2C(ftpFilePath), outputStream)) {
-                            throw new IOException(ftpFilePath + " retrieveFile fail.");
-                        }
+                        boolean downSuccess = ftpClient.retrieveFile(((BaseFTP) unifiedFTP).encodeD2C(ftpFilePath), outputStream);
+                        checkState(!downSuccess, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "下载文件失败！");
                     } catch (Exception e) {
                         Close.close(outputStream);
                         ingFile.renameTo(new File(failLocalPath));
-                        throw new Exception(serverInfo + "---" + ftpFilePath + " >>> 下载失败！", e);
+
+                        throw new GeneralException(e, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "下载失败！");
                     }
                 } else {
                     SFTP sftp = (SFTP) unifiedFTP;
@@ -379,14 +375,15 @@ public class FTPAdvanced {
                     } catch (Exception e) {
                         Close.close(outputStream);
                         ingFile.renameTo(failFile);
-                        throw new Exception(serverInfo + "---" + ftpFilePath + " >>> 上传失败！", e);
+
+                        throw new GeneralException(e, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "下载失败！");
                     }
                 }
 
                 success = true;
             } catch (Exception e) {
                 Try.sleep(5000);
-                log.warn("{} >>> 下载文件到本地失败，正在尝试续传，剩余续传次数：{}", serverInfo, (retryTimes + 1));
+                log.warn("{} >>> \"{}\"---下载文件到本地失败，正在尝试续传，剩余续传次数：{}", serverInfo, ftpFilePath, (retryTimes + 1));
                 if (retryTimes < 0) {
                     throw e;
                 }
@@ -395,7 +392,7 @@ public class FTPAdvanced {
                 Close.close(unifiedFTP);
                 if (success) {
                     boolean renameSuccess = ingFile.renameTo(localFile);
-                    if (!renameSuccess) throw new RuntimeException(serverInfo + ">>> 本地文件：[" + ingLocalPath + "]重命名失败！");
+                    checkState(!renameSuccess, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ingLocalPath, "本地文件重命名失败！");
                 }
             }
         }

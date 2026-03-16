@@ -128,8 +128,7 @@ public class SFTP extends BaseFTP {
     @Override
     public void down(String filePath, OutputStream os) throws Exception {
         FTPFileType ftpFileType = fileType(filePath);
-        if (ftpFileType == NON_EXIST || ftpFileType == DIR)
-            throw new RuntimeException(ftpConfig.getServerInfo() + filePath + " >>> 路径不存在或不是一个文件！");
+        checkArgument(ftpFileType == NON_EXIST || ftpFileType == DIR, MESSAGE_TEMPLATE, serverInfo, filePath, "路径不存在或不是一个文件！");
 
         sftp.get(filePath, os);
     }
@@ -137,8 +136,7 @@ public class SFTP extends BaseFTP {
     @Override
     public InputStream down(String filePath) throws Exception {
         FTPFileType ftpFileType = fileType(filePath);
-        if (ftpFileType == NON_EXIST || ftpFileType == DIR)
-            throw new RuntimeException(ftpConfig.getServerInfo() + filePath + " >>> 路径不存在或不是一个文件！");
+        checkArgument(ftpFileType == NON_EXIST || ftpFileType == DIR, MESSAGE_TEMPLATE, serverInfo, filePath, "路径不存在或不是一个文件！");
 
         return sftp.get(filePath);
     }
