@@ -8,7 +8,6 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * @author GG
  * @version 1.0
  * @date 2025/3/5 8:32
  */

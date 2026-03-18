@@ -1,4 +1,4 @@
-package cn.slibs.test;
+package cn.slibs.test.validation;
 
 import cn.slibs.base.validation.*;
 import cn.slibs.base.validation.groups.*;

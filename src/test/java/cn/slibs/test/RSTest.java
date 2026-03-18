@@ -23,7 +23,6 @@ import java.util.TimeZone;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * @author GG
  * @version 1.0
  */
 public class RSTest {
