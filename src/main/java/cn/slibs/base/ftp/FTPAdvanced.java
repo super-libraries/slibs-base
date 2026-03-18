@@ -19,7 +19,7 @@ import org.apache.commons.net.ftp.FTPClient;
 
 import java.io.*;
 
-import static cn.slibs.base.ftp.base.FTPFileType.FILE;
+import static cn.slibs.base.ftp.base.FTPFileType.*;
 import static com.iofairy.validator.Preconditions.*;
 
 /**
@@ -78,7 +78,7 @@ public class FTPAdvanced {
         checkNullNPE(createClientAction);
 
         // 本地文件是否存在判断
-        File file = new File(localFilePath);
+        File localFile = new File(localFilePath);
 
         UnifiedFTP unifiedFTP = null;
         String ingFtpPath = ftpFilePath + ingSuff;
@@ -96,8 +96,8 @@ public class FTPAdvanced {
                 unifiedFTP = createClientAction.$();
                 String serverInfo = unifiedFTP.getFTPConfig().getServerInfo();
 
-                /* 校验文件是否存在 */
-                checkState(!file.exists() || file.isDirectory(), BaseFTP.MESSAGE_TEMPLATE, serverInfo, localFilePath, "待上传的本地文件不存在！");
+                /* 校验本地文件是否存在 */
+                checkState(!localFile.exists() || localFile.isDirectory(), BaseFTP.MESSAGE_TEMPLATE, serverInfo, localFilePath, "待上传的本地文件不存在！");
 
                 if (deleteWithSuffixWhenExist) {
                     boolean delete1 = unifiedFTP.delete(ingFtpPath);
@@ -110,22 +110,42 @@ public class FTPAdvanced {
                 if (deleteWhenExist) {
                     boolean delete = unifiedFTP.delete(ftpFilePath);
                     checkState(!delete, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "ftp文件删除失败！");
-                } else {
-                    long length = file.length();    // 本地文件大小
-                    FTPFileInfo info = unifiedFTP.fileInfo(ftpFilePath);
+                }
 
-                    if (info != null && info.getFtpFileType() == FILE) {
-                        /*
-                         本地文件大小与FTP服务器文件大小一致，直接返回成功
-                         */
-                        if (info.getFileSize() == length) {
-                            return true;
-                        } else {
-                            boolean rename = unifiedFTP.rename(ftpFilePath, ingFtpPath);
-                            checkState(!rename, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "ftp文件重命名" + ingSuff + "失败！");
-                        }
+                /*
+                 三种后缀名文件检查，只能存在一个，多于一个则抛异常！存在文件夹也抛异常
+                 */
+                FTPFileType ftpFileType = unifiedFTP.fileType(ftpFilePath);
+                checkState(ftpFileType == DIR, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "续传时，ftp文件类型不能是文件夹！");
+                FTPFileType ingFileType = unifiedFTP.fileType(ingFtpPath);
+                checkState(ingFileType == DIR, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ingFtpPath, "续传时，ftp文件类型不能是文件夹！");
+                FTPFileType failFileType = unifiedFTP.fileType(failFtpPath);
+                checkState(failFileType == DIR, BaseFTP.MESSAGE_TEMPLATE, serverInfo, failFtpPath, "续传时，ftp文件类型不能是文件夹！");
+
+                int count = (ftpFileType == NON_EXIST ? 0 : 1) + (ingFileType == NON_EXIST ? 0 : 1) + (failFileType == NON_EXIST ? 0 : 1);
+                checkState(count > 1, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "ftp文件后缀冲突。存在相同名称多个不同后缀的文件！");
+
+                /*
+                 将存在的文件重命名为 .ing 后缀
+                 */
+                if (ftpFileType != NON_EXIST) {
+                    boolean rename = unifiedFTP.rename(ftpFilePath, ingFtpPath);
+                    checkState(!rename, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "ftp文件重命名" + ingSuff + "失败！");
+                } else if (failFileType != NON_EXIST) {
+                    boolean rename = unifiedFTP.rename(failFtpPath, ingFtpPath);
+                    checkState(!rename, BaseFTP.MESSAGE_TEMPLATE, serverInfo, failFtpPath, "ftp文件重命名" + ingSuff + "失败！");
+                }
+
+                FTPFileInfo ingInfo = unifiedFTP.fileInfo(ingFtpPath);
+                if (ingInfo != null && ingInfo.getFtpFileType() == FILE) {
+                    /* 本地文件大小与FTP服务器文件大小一致，直接返回成功 */
+                    if (ingInfo.getFileSize() == localFile.length()) {
+                        boolean rename = unifiedFTP.rename(ingFtpPath, ftpFilePath);
+                        checkState(!rename, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ingFtpPath, "ftp文件去除后缀名" + ingSuff + "失败！");
+                        return true;
                     }
                 }
+
                 break;
             } catch (Exception e) {
                 deleteException = e;
@@ -150,7 +170,8 @@ public class FTPAdvanced {
                 serverInfo = unifiedFTP.getFTPConfig().getServerInfo();
 
                 /*
-                 .fail 文件重命令为 .ing 文件
+                 如果存在 .fail 文件重命令为 .ing 文件
+                 如果不存在，说明上一轮的传输时，.ing 未命名为 .fail，则不用修改 或 不存在文件
                  */
                 FTPFileType ftpFileType = unifiedFTP.fileType(failFtpPath);
                 if (ftpFileType == FILE) {
@@ -283,9 +304,9 @@ public class FTPAdvanced {
                 unifiedFTP = createClientAction.$();
                 String serverInfo = unifiedFTP.getFTPConfig().getServerInfo();
 
-                FTPFileInfo info = unifiedFTP.fileInfo(ftpFilePath);
-                /* 校验文件是否存在 */
-                checkArgument(info == null || info.getFtpFileType() != FILE, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "ftp文件不存在或不是文件类型！");
+                FTPFileInfo ftpFileInfo = unifiedFTP.fileInfo(ftpFilePath);
+                /* 校验FTP文件是否存在 */
+                checkArgument(ftpFileInfo == null || ftpFileInfo.getFtpFileType() != FILE, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "ftp文件不存在或不是文件类型！");
 
                 if (deleteWithSuffixWhenExist) {
                     boolean delete1 = FilesUtils.delete(ingLocalPath);
@@ -297,22 +318,38 @@ public class FTPAdvanced {
                 if (deleteWhenExist) {
                     boolean delete = FilesUtils.delete(localFilePath);
                     checkState(!delete, BaseFTP.MESSAGE_TEMPLATE, serverInfo, localFilePath, "本地文件删除失败！");
-                } else {
-                    ftpLength = info.getFileSize();    // 远程文件大小
-                    long localLength = 0;
-                    if (localFile.exists()) {
-                        localLength = localFile.length();
-                    }
-                    /*
-                     本地文件大小与FTP服务器文件大小一致，直接返回成功
-                     */
-                    if (localLength == ftpLength) {
+                }
+
+                /*
+                 三种后缀名文件检查，只能存在一个，多于一个则抛异常！存在文件夹也抛异常
+                 */
+                checkState(localFile.isDirectory(), BaseFTP.MESSAGE_TEMPLATE, serverInfo, localFilePath, "续传时，本地文件类型不能是文件夹！");
+                checkState(ingFile.isDirectory(), BaseFTP.MESSAGE_TEMPLATE, serverInfo, ingLocalPath, "续传时，本地文件类型不能是文件夹！");
+                checkState(failFile.isDirectory(), BaseFTP.MESSAGE_TEMPLATE, serverInfo, failLocalPath, "续传时，本地文件类型不能是文件夹！");
+
+                int count = (localFile.exists() ? 1 : 0) + (ingFile.exists() ? 1 : 0) + (failFile.exists() ? 1 : 0);
+                checkState(count > 1, BaseFTP.MESSAGE_TEMPLATE, serverInfo, localFilePath, "本地文件后缀冲突。存在相同名称多个不同后缀的文件！");
+
+                /*
+                 将存在的文件重命名为 .ing 后缀
+                 */
+                if (localFile.exists()) {
+                    boolean rename = localFile.renameTo(ingFile);
+                    checkState(!rename, BaseFTP.MESSAGE_TEMPLATE, serverInfo, localFilePath, "本地文件重命名" + ingSuff + "失败！");
+                } else if (failFile.exists()) {
+                    boolean rename = failFile.renameTo(ingFile);
+                    checkState(!rename, BaseFTP.MESSAGE_TEMPLATE, serverInfo, failLocalPath, "本地文件重命名" + ingSuff + "失败！");
+                }
+
+                if (ingFile.exists()) {
+                    /* 本地文件大小与FTP服务器文件大小一致，直接返回成功 */
+                    if (ftpFileInfo.getFileSize() == ingFile.length()) {
+                        boolean rename = ingFile.renameTo(localFile);
+                        checkState(!rename, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ingLocalPath, "本地文件去除后缀名" + ingSuff + "失败！");
                         return true;
-                    } else {
-                        boolean rename = localFile.renameTo(ingFile);
-                        checkState(!rename, BaseFTP.MESSAGE_TEMPLATE, serverInfo, localFilePath, "本地文件重命名" + ingSuff + "失败！");
                     }
                 }
+
                 break;
             } catch (Exception e) {
                 deleteException = e;
@@ -337,7 +374,8 @@ public class FTPAdvanced {
                 serverInfo = unifiedFTP.getFTPConfig().getServerInfo();
 
                 /*
-                 .fail 文件重命令为 .ing 文件
+                 如果存在 .fail 文件重命令为 .ing 文件
+                 如果不存在，说明上一轮的传输时，.ing 未命名为 .fail，则不用修改 或 不存在文件
                  */
                 if (failFile.exists() && failFile.isFile()) {
                     boolean rename = failFile.renameTo(ingFile);
