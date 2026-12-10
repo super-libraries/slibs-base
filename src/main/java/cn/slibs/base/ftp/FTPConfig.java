@@ -37,7 +37,9 @@ public class FTPConfig {
     /*==================
      ===== SFTP参数 =====
      ==================*/
-    private final int timeout;                // 超时时间，单位：毫秒
+    private final int timeout;                  // 超时时间，单位：毫秒
+    private final int sessionTimeout;           // 超时时间，单位：毫秒
+    private final int sftpConnectTimeout;       // 超时时间，单位：毫秒
     /*==================
      === FTP/FTPS参数 ===
      ==================*/
@@ -48,6 +50,10 @@ public class FTPConfig {
     private final int fileType;
     private final int connectTimeout;         // FTP连接超时时间，单位：毫秒
     private final long dataTimeout;           // FTP数据读取时间，单位：毫秒
+    private final Long defaultTimeout;        // 控制连接 SO_TIMEOUT 的预置值，单位：毫秒；null：不设置
+    private final Long soTimeout;             // 控制连接 SO_TIMEOUT，立即生效，单位：毫秒；null：不设置
+    private final Long controlKeepAliveTimeout;                 // 大文件长传输保活，单位：毫秒；null：不设置
+    private final Long controlKeepAliveReplyTimeout;            // 传输期间发了 NOOP 后等应答的最长时间，单位：毫秒；null：不设置
     /** 为 FTP/FTPS 客户端添加协议级调试监听器，实时将客户端与服务器之间的原始协议交互（命令 + 响应）输出 */
     private final ProtocolCommandListener protocolCommandListener;
     /*==================
@@ -77,6 +83,8 @@ public class FTPConfig {
                      String password,
                      FTPType ftpType,
                      Integer timeout,
+                     Integer sessionTimeout,
+                     Integer sftpConnectTimeout,
                      FTPMode ftpMode,
                      String displayEncoding,
                      String controlEncoding,
@@ -84,6 +92,10 @@ public class FTPConfig {
                      Integer fileType,
                      Integer connectTimeout,
                      Long dataTimeout,
+                     Long defaultTimeout,
+                     Long soTimeout,
+                     Long controlKeepAliveTimeout,
+                     Long controlKeepAliveReplyTimeout,
                      ProtocolCommandListener protocolCommandListener,
                      Boolean isImplicit,
                      String protocol,
@@ -99,6 +111,8 @@ public class FTPConfig {
          默认值设定
          */
         if (timeout == null) timeout = 300000;
+        if (sessionTimeout == null) sessionTimeout = 300000;
+        if (sftpConnectTimeout == null) sftpConnectTimeout = 60000;
         if (ftpMode == null) ftpMode = FTPMode.DEFAULT;
         if (S.isBlank(displayEncoding)) displayEncoding = Const.GBK;
         if (S.isBlank(controlEncoding)) controlEncoding = FTP.DEFAULT_CONTROL_ENCODING;
@@ -118,6 +132,8 @@ public class FTPConfig {
         this.ftpType = ftpType;
         this.serverInfo = ftpType + "://" + username + "@" + ip + ":" + port;
         this.timeout = timeout;
+        this.sessionTimeout = sessionTimeout;
+        this.sftpConnectTimeout = sftpConnectTimeout;
         this.ftpMode = ftpMode;
         this.displayEncoding = displayEncoding;
         this.controlEncoding = controlEncoding;
@@ -125,6 +141,10 @@ public class FTPConfig {
         this.fileType = fileType;
         this.connectTimeout = connectTimeout;
         this.dataTimeout = dataTimeout;
+        this.defaultTimeout = defaultTimeout;
+        this.soTimeout = soTimeout;
+        this.controlKeepAliveTimeout = controlKeepAliveTimeout;
+        this.controlKeepAliveReplyTimeout = controlKeepAliveReplyTimeout;
         this.protocolCommandListener = protocolCommandListener;
         this.isImplicit = isImplicit;
         this.protocol = protocol;
@@ -153,6 +173,8 @@ public class FTPConfig {
         private String password;
         private FTPType ftpType;
         private Integer timeout;                // 超时时间，单位：毫秒
+        private Integer sessionTimeout;         // SFTP Session 超时时间，单位：毫秒
+        private Integer sftpConnectTimeout;     // SFTP连接超时时间，单位：毫秒
         private FTPMode ftpMode;
         private String displayEncoding;         // 客户端显示使用编码
         private String controlEncoding;         // 服务器采用编码
@@ -160,6 +182,10 @@ public class FTPConfig {
         private Integer fileType;
         private Integer connectTimeout;         // FTP连接超时时间，单位：毫秒
         private Long dataTimeout;               // FTP数据读取时间，单位：毫秒
+        private Long defaultTimeout;            // 控制连接 SO_TIMEOUT 的预置值，单位：毫秒；null：不设置
+        private Long soTimeout;                 // 控制连接 SO_TIMEOUT，立即生效，单位：毫秒；null：不设置
+        private Long controlKeepAliveTimeout;   // 大文件长传输保活，单位：毫秒；null：不设置
+        private Long controlKeepAliveReplyTimeout;  // 传输期间发了 NOOP 后等应答的最长时间，单位：毫秒；null：不设置
         private ProtocolCommandListener protocolCommandListener;
         private Boolean isImplicit;
         private String protocol;
@@ -177,8 +203,9 @@ public class FTPConfig {
         }
 
         public FTPConfig build() {
-            return new FTPConfig(ip, port, username, password, ftpType, timeout, ftpMode, displayEncoding,
-                    controlEncoding, fileTransferMode, fileType, connectTimeout, dataTimeout, protocolCommandListener,
+            return new FTPConfig(ip, port, username, password, ftpType, timeout, sessionTimeout, sftpConnectTimeout, ftpMode, displayEncoding,
+                    controlEncoding, fileTransferMode, fileType, connectTimeout, dataTimeout, defaultTimeout, soTimeout,
+                    controlKeepAliveTimeout, controlKeepAliveReplyTimeout, protocolCommandListener,
                     isImplicit, protocol, sslContext, useExtendedMasterSecret, isSessionReuse, useFtpsClient);
         }
     }
@@ -186,8 +213,9 @@ public class FTPConfig {
 
     @Override
     public FTPConfig clone() {
-        return new FTPConfig(ip, port, username, password, ftpType, timeout, ftpMode, displayEncoding,
-                controlEncoding, fileTransferMode, fileType, connectTimeout, dataTimeout, protocolCommandListener,
+        return new FTPConfig(ip, port, username, password, ftpType, timeout, sessionTimeout, sftpConnectTimeout, ftpMode, displayEncoding,
+                controlEncoding, fileTransferMode, fileType, connectTimeout, dataTimeout, defaultTimeout, soTimeout,
+                controlKeepAliveTimeout, controlKeepAliveReplyTimeout, protocolCommandListener,
                 isImplicit, protocol, sslContext, useExtendedMasterSecret, isSessionReuse, useFtpsClient);
     }
 
@@ -198,7 +226,9 @@ public class FTPConfig {
 
         switch (ftpType) {
             case SFTP:
-                return joiner.add("timeout=" + timeout).toString();
+                return joiner.add("timeout=" + timeout)
+                        .add("sessionTimeout=" + sessionTimeout)
+                        .add("sftpConnectTimeout=" + sftpConnectTimeout).toString();
             case FTP:
             case FTPS:
                 joiner
@@ -209,6 +239,10 @@ public class FTPConfig {
                         .add("fileType=" + fileType)
                         .add("connectTimeout=" + connectTimeout)
                         .add("dataTimeout=" + dataTimeout)
+                        .add("defaultTimeout=" + defaultTimeout)
+                        .add("soTimeout=" + soTimeout)
+                        .add("controlKeepAliveTimeout=" + controlKeepAliveTimeout)
+                        .add("controlKeepAliveReplyTimeout=" + controlKeepAliveReplyTimeout)
                         .add("protocolCommandListener=" + getClassName(protocolCommandListener));
 
                 if (ftpType == FTPType.FTPS) {

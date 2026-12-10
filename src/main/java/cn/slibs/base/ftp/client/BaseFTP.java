@@ -174,9 +174,22 @@ public abstract class BaseFTP implements UnifiedFTP {
         if (ftpFileType == NON_EXIST) {
             boolean isMkdir;
             if (ftpType == FTPType.FTP || ftpType == FTPType.FTPS) {
-                isMkdir = Try.tcf(() -> ftp.makeDirectory(encodeD2C(dirPath)), false, false);
+                try {
+                    isMkdir = ftp.makeDirectory(encodeD2C(dirPath));
+                } catch (Exception e) {
+                    log.warn("{} >>> \"{}\"---创建文件夹失败，原因：{}", serverInfo, dirPath, e.getMessage());
+                    isMkdir = false;
+                }
             } else {
-                Try.tcf(() -> sftp.mkdir(dirPath), false);
+                try {
+                    sftp.mkdir(dirPath);    // 如果目录已存在，会报：4: Failure 的异常
+                } catch (Exception e) {
+                    if ("3: Permission denied".equals(e.getMessage())) {
+                        throw e;
+                    }
+                }
+
+                // 目录存在也会报异常，所以尝试cd一下
                 isMkdir = cd(dirPath);
             }
 
@@ -369,7 +382,17 @@ public abstract class BaseFTP implements UnifiedFTP {
             ftp = new FTPClient();
             ftp.setConnectTimeout(ftpConfig.getConnectTimeout());
             ftp.setDataTimeout(Duration.ofMillis(ftpConfig.getDataTimeout()));
+            if (ftpConfig.getDefaultTimeout() != null) {
+                ftp.setDefaultTimeout((int) (long) ftpConfig.getDefaultTimeout());
+            }
+            /*
+             发起ftp连接
+             */
             ftp.connect(ftpConfig.getIp(), ftpConfig.getPort());
+
+            if (ftpConfig.getSoTimeout() != null) {
+                ftp.setSoTimeout((int) (long) ftpConfig.getSoTimeout());
+            }
             if (ftpConfig.getProtocolCommandListener() != null) {
                 ftp.addProtocolCommandListener(ftpConfig.getProtocolCommandListener());
             }
@@ -391,6 +414,12 @@ public abstract class BaseFTP implements UnifiedFTP {
             ftp.setFileTransferMode(ftpConfig.getFileTransferMode());
             ftp.setFileType(ftpConfig.getFileType());
             ftp.setControlEncoding(ftpConfig.getControlEncoding());
+            if (ftpConfig.getControlKeepAliveTimeout() != null) {
+                ftp.setControlKeepAliveTimeout(Duration.ofMillis(ftpConfig.getControlKeepAliveTimeout()));
+            }
+            if (ftpConfig.getControlKeepAliveReplyTimeout() != null) {
+                ftp.setControlKeepAliveReplyTimeout(Duration.ofMillis(ftpConfig.getControlKeepAliveReplyTimeout()));
+            }
 
             return ftp;
         } catch (Exception e) {
@@ -425,7 +454,17 @@ public abstract class BaseFTP implements UnifiedFTP {
 
             ftps.setConnectTimeout(ftpConfig.getConnectTimeout());
             ftps.setDataTimeout(Duration.ofMillis(ftpConfig.getDataTimeout()));
+            if (ftpConfig.getDefaultTimeout() != null) {
+                ftps.setDefaultTimeout((int) (long) ftpConfig.getDefaultTimeout());
+            }
+            /*
+             发起ftps连接
+             */
             ftps.connect(ftpConfig.getIp(), ftpConfig.getPort());
+
+            if (ftpConfig.getSoTimeout() != null) {
+                ftps.setSoTimeout((int) (long) ftpConfig.getSoTimeout());
+            }
             if (ftpConfig.getProtocolCommandListener() != null) {
                 ftps.addProtocolCommandListener(ftpConfig.getProtocolCommandListener());
             }
@@ -450,6 +489,12 @@ public abstract class BaseFTP implements UnifiedFTP {
             ftps.setFileTransferMode(ftpConfig.getFileTransferMode());
             ftps.setFileType(ftpConfig.getFileType());
             ftps.setControlEncoding(ftpConfig.getControlEncoding());
+            if (ftpConfig.getControlKeepAliveTimeout() != null) {
+                ftps.setControlKeepAliveTimeout(Duration.ofMillis(ftpConfig.getControlKeepAliveTimeout()));
+            }
+            if (ftpConfig.getControlKeepAliveReplyTimeout() != null) {
+                ftps.setControlKeepAliveReplyTimeout(Duration.ofMillis(ftpConfig.getControlKeepAliveReplyTimeout()));
+            }
 
             return ftps;
         } catch (Exception e) {
@@ -472,9 +517,9 @@ public abstract class BaseFTP implements UnifiedFTP {
             session.setConfig(sshConfig);
             // 设置超时时间
             session.setTimeout(ftpConfig.getTimeout());
-            session.connect();
+            session.connect(ftpConfig.getSessionTimeout());
             sftp = (ChannelSftp) session.openChannel("sftp");
-            sftp.connect();
+            sftp.connect(ftpConfig.getSftpConnectTimeout());
 
             return sftp;
         } catch (Exception e) {

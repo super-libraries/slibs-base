@@ -1,0 +1,21 @@
+# FTP/FTPS/SFTP 测试服务器连接配置模板
+# 使用方法：复制本文件为 ftp-test.properties，填入真实密码（ftp-test.properties 已被 .gitignore 忽略，不会提交）
+# 未配置时，相关测试类会自动跳过（SKIPPED），不影响 mvn test 通过
+
+# ---------- FTP ----------
+ftp.host=xx.xx.xx.xx
+ftp.port=21
+ftp.username=ftpuser
+ftp.password=填入真实密码
+
+# ---------- FTPS（test.rebex.net 为 Rebex 官方公共只读演示服务器） ----------
+ftps.host=test.rebex.net
+ftps.port=21
+ftps.username=demo
+ftps.password=password
+
+# ---------- SFTP ----------
+sftp.host=xx.xx.xx.xx
+sftp.port=22
+sftp.username=sftpuser
+sftp.password=填入真实密码
