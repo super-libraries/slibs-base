@@ -76,6 +76,7 @@ public class FTPAdvanced {
                                        RT0<UnifiedFTP, Exception> createClientAction) throws Exception {
         checkHasBlank(args(localFilePath, ftpFilePath, ingSuff, failSuff), args("localFilePath", "ftpFilePath", "ingSuff", "failSuff"));
         checkNullNPE(createClientAction);
+        checkArgument(retryTimes < 0, "retryTimes不能小于0！");
 
         // 本地文件是否存在判断
         File localFile = new File(localFilePath);
@@ -193,16 +194,32 @@ public class FTPAdvanced {
                     ftpFileSize = ingInfo.getFileSize();
                 }
 
+                /* 远端续传文件大于本地文件时，说明 .ing 是陈旧残留，删除后从头上传 */
+                if (ftpFileSize > localFile.length()) {
+                    boolean deleted = unifiedFTP.delete(ingFtpPath);
+                    checkState(!deleted, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ingFtpPath, "续传文件大于本地文件，删除失败！");
+                    log.warn("{} >>> \"{}\"---远端续传文件({}B)大于本地文件({}B)，删除后从头上传", serverInfo, ingFtpPath, ftpFileSize, localFile.length());
+                    ftpFileSize = 0;
+                }
+
                 inputStream = new FileInputStream(localFilePath);
 
                 if (unifiedFTP instanceof FTP) {
                     FTP ftp = (FTP) unifiedFTP;
                     FTPClient ftpClient = (FTPClient) ftp.getRawClient();
-                    ftpClient.setRestartOffset(ftpFileSize);
-                    inputStream.skip(ftpFileSize);
                     try {
+                        /* APPE(即：APPEND) 命令天然从远端文件末尾追加（服务器的行为），无需 REST(即：RESTART)；本地流跳过已传输部分即可 */
+                        // ftpClient.setRestartOffset(ftpFileSize); // 上传无需指定，自动末尾追加，下载才需要指定
+                        long skipped = inputStream.skip(ftpFileSize);
+                        if (ftpFileSize < localFile.length() && skipped != ftpFileSize) {
+                            throw new IllegalStateException("本地文件流跳过续传偏移量失败：期望" + ftpFileSize + "，实际" + skipped);
+                        }
                         boolean appendFileSuccess = ftpClient.appendFile(((BaseFTP) unifiedFTP).encodeD2C(ingFtpPath), inputStream);
                         checkState(!appendFileSuccess, "ftp追加内容失败！");
+                        /* 上传完成后校验远端大小与本地一致，防止伪成功 */
+                        FTPFileInfo finalInfo = unifiedFTP.fileInfo(ingFtpPath);
+                        checkState(finalInfo == null || finalInfo.getFtpFileType() != FILE || finalInfo.getFileSize() != localFile.length(),
+                                BaseFTP.MESSAGE_TEMPLATE, serverInfo, ingFtpPath, "上传后远端文件大小与本地不一致！");
                     } catch (Exception e) {
                         unifiedFTP.rename(ingFtpPath, failFtpPath);
                         throw new GeneralException(e, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "上传失败！");
@@ -213,12 +230,17 @@ public class FTPAdvanced {
                     // inputStream.skip(ftpFileSize);   // 内部已经实现跳过操作
                     try {
                         sftpClient.put(inputStream, ingFtpPath, ChannelSftp.RESUME);
+                        /* 上传完成后校验远端大小与本地一致，防止伪成功 */
+                        FTPFileInfo finalInfo = unifiedFTP.fileInfo(ingFtpPath);
+                        checkState(finalInfo == null || finalInfo.getFtpFileType() != FILE || finalInfo.getFileSize() != localFile.length(),
+                                BaseFTP.MESSAGE_TEMPLATE, serverInfo, ingFtpPath, "上传后远端文件大小与本地不一致！");
                     } catch (Exception e) {
                         unifiedFTP.rename(ingFtpPath, failFtpPath);
                         throw new GeneralException(e, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "上传失败！");
                     }
                 }
-                unifiedFTP.rename(ingFtpPath, ftpFilePath);
+                boolean rename = unifiedFTP.rename(ingFtpPath, ftpFilePath);
+                checkState(!rename, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ingFtpPath, "ftp文件去除后缀名" + ingSuff + "失败！");
 
                 success = true;
             } catch (Exception e) {
@@ -281,6 +303,7 @@ public class FTPAdvanced {
                                      RT0<UnifiedFTP, Exception> createClientAction) throws Exception {
         checkHasBlank(args(ftpFilePath, localFilePath, ingSuff, failSuff), args("ftpFilePath", "localFilePath", "ingSuff", "failSuff"));
         checkNullNPE(createClientAction);
+        checkArgument(retryTimes < 0, "retryTimes不能小于0！");
 
         UnifiedFTP unifiedFTP = null;
 
@@ -294,7 +317,6 @@ public class FTPAdvanced {
         int deleteTryTimes = 3;     // 尝试删除文件次数
         Exception deleteException = null;
 
-        long ftpLength = 0;
         /*
          1、续传前检查。检查文件是否存在，检查是否需要删除
          如果不删除，将 localFilePath 或 failLocalPath 重命名为 ingLocalPath
@@ -384,10 +406,20 @@ public class FTPAdvanced {
 
                 FilesUtils.mkParentDirs(ingFile);
 
-                long localLength = 0;           // ftp文件大小
+                long localLength = 0;           // 本地已下载字节数
 
                 if (ingFile.exists()) {
                     localLength = ingFile.length();
+                }
+
+                /* 本地续传文件大于远端文件时，说明本地 .ing 是陈旧残留，删除后从头下载 */
+                FTPFileInfo remoteInfo = unifiedFTP.fileInfo(ftpFilePath);
+                long remoteSize = (remoteInfo != null && remoteInfo.getFtpFileType() == FILE) ? remoteInfo.getFileSize() : -1;
+                if (remoteSize != -1 && localLength > remoteSize) {
+                    boolean deleted = FilesUtils.delete(ingLocalPath);
+                    checkState(!deleted, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ingLocalPath, "续传文件大于远端文件，删除失败！");
+                    log.warn("{} >>> \"{}\"---本地续传文件({}B)大于远端文件({}B)，删除后从头下载", serverInfo, ingLocalPath, localLength, remoteSize);
+                    localLength = 0;
                 }
 
                 outputStream = new FileOutputStream(ingLocalPath, true);
@@ -401,7 +433,9 @@ public class FTPAdvanced {
                         checkState(!downSuccess, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "下载文件失败！");
                     } catch (Exception e) {
                         Close.close(outputStream);
-                        ingFile.renameTo(new File(failLocalPath));
+                        if (!ingFile.renameTo(new File(failLocalPath))) {
+                            log.warn("{} >>> \"{}\"---本地续传文件重命名{}失败，下一轮将直接续用{}文件", serverInfo, ingLocalPath, failSuff, ingSuff);
+                        }
 
                         throw new GeneralException(e, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "下载失败！");
                     }
@@ -412,11 +446,18 @@ public class FTPAdvanced {
                         sftpClient.get(ftpFilePath, outputStream, null, ChannelSftp.RESUME, localLength);
                     } catch (Exception e) {
                         Close.close(outputStream);
-                        ingFile.renameTo(failFile);
+                        if (!ingFile.renameTo(failFile)) {
+                            log.warn("{} >>> \"{}\"---本地续传文件重命名{}失败，下一轮将直接续用{}文件", serverInfo, ingLocalPath, failSuff, ingSuff);
+                        }
 
                         throw new GeneralException(e, BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "下载失败！");
                     }
                 }
+
+                /* 下载完成后校验本地大小与远端一致，防止伪成功 */
+                FTPFileInfo finalRemoteInfo = unifiedFTP.fileInfo(ftpFilePath);
+                checkState(finalRemoteInfo == null || finalRemoteInfo.getFtpFileType() != FILE || finalRemoteInfo.getFileSize() != ingFile.length(),
+                        BaseFTP.MESSAGE_TEMPLATE, serverInfo, ftpFilePath, "下载后本地文件大小与远端不一致！");
 
                 success = true;
             } catch (Exception e) {
