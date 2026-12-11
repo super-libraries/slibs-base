@@ -40,10 +40,12 @@ public class FTPSTest extends FTPTestSupport {
     @SneakyThrows
     static void buildFTPClient() {
         assumeConfigured(FTPS_SERVER, "FTPS");
+        // test.rebex.net 为 UTF-8 编码服务器，客户端发送/解析路径需使用 UTF-8
         FTPConfig ftpConfig = FTPConfig.builder(FTP_IP, FTP_PORT, FTP_USERNAME, FTP_PASSWORD, FTP_TYPE)
                 .ftpMode(FTPMode.PASV)
+                .displayEncoding("UTF-8")
                 .isSessionReuse(true)
-                .protocolCommandListener(new FTPCommandListener())
+                .protocolCommandListener(new FTPCommandListener(false, "UTF-8", null))
                 .build();
         System.out.println(ftpConfig);
         unifiedFTP = FTPFactory.buildLoggedInFTP(ftpConfig);
@@ -135,6 +137,15 @@ public class FTPSTest extends FTPTestSupport {
         System.out.println(down1);
     }
 
+    @Test
+    @SneakyThrows
+    void testUpload() {
+        String src = "C:\\Users\\GG\\Desktop\\临时文件\\ftp测试\\文本文件测试 - 副本.txt";
+        String dest = "/测试目录/文本文件测试 - 副本.txt";
+        unifiedFTP.upload(src, dest);
+        FTPFileInfo ftpFileInfo = unifiedFTP.fileInfo(dest);
+        System.out.println(ftpFileInfo);
+    }
 
     @Test
     @SneakyThrows
@@ -150,13 +161,14 @@ public class FTPSTest extends FTPTestSupport {
         boolean b = FTPAdvanced.uploadResume(
                 "C:\\Users\\GG\\Desktop\\临时文件\\ftp测试\\断点续传\\zip包测试.zip",
                 "/断点续传/zip包测试.zip",
-                3,
+                2,
                 false,
                 false,
                 () -> {
                     FTPConfig ftpConfig = FTPConfig.builder(FTP_IP, FTP_PORT, FTP_USERNAME, FTP_PASSWORD, FTP_TYPE)
                             .ftpMode(FTPMode.PASV)
-                            .protocolCommandListener(new FTPCommandListener())
+                            .displayEncoding("UTF-8")
+                            .protocolCommandListener(new FTPCommandListener(false, "UTF-8", null))
                             // .protocolCommandListener(new PrintCommandListener(new PrintWriter(System.out)))
                             .build();
                     return FTPFactory.buildLoggedInFTP(ftpConfig);

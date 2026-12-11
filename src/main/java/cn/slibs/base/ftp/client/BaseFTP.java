@@ -14,26 +14,32 @@ import com.iofairy.falcon.fs.FilePath;
 import com.iofairy.falcon.fs.PathInfo;
 import com.iofairy.falcon.io.MultiByteArrayInputStream;
 import com.iofairy.falcon.io.MultiByteArrayOutputStream;
-import com.iofairy.si.SI;
 import com.iofairy.tcf.Close;
 import com.iofairy.tcf.Try;
 import com.iofairy.top.G;
 import com.iofairy.top.S;
 import com.jcraft.jsch.ChannelSftp;
 import com.jcraft.jsch.JSch;
+import com.jcraft.jsch.JSchException;
 import com.jcraft.jsch.Session;
 import com.jcraft.jsch.SftpATTRS;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.net.ftp.FTP;
 import org.apache.commons.net.ftp.FTPClient;
+import org.apache.commons.net.ftp.FTPConnectionClosedException;
 import org.apache.commons.net.ftp.FTPFile;
 import org.apache.commons.net.ftp.FTPReply;
 import org.apache.commons.net.ftp.FTPSClient;
 
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.time.Duration;
@@ -58,6 +64,10 @@ public abstract class BaseFTP implements UnifiedFTP {
     protected FTPSClient ftps;
     /* 消息模板 */
     public static final String MESSAGE_TEMPLATE = "${serverInfo} >>> \"${filePath}\"---${message}";
+    /* EMS 为 JVM 全局属性（TLS 类首次加载时读取一次，之后修改不再生效），须保证进程内只设置一次且值一致 */
+    private static final String EMS_PROPERTY = "jdk.tls.useExtendedMasterSecret";
+    private static final Object EMS_LOCK = new Object();
+    private static String emsAppliedValue;
 
 
     @Override
@@ -341,29 +351,34 @@ public abstract class BaseFTP implements UnifiedFTP {
             }
         } catch (Exception e) {
             // 有时候即使报错了，也删除成功了，所以判断是否还存在文件，如果存在，再抛异常
-            if (fileType(ftpPath) != NON_EXIST) throw new RuntimeException(e);
+            if (fileType(ftpPath) != NON_EXIST) throw e;
+
             return true;
         }
     }
 
     /**
-     * 客户端程序使用的编码转换成ftp服务端编码(displayEncoding to controlEncoding)
+     * 客户端程序使用的编码转换成ftp服务端编码(displayEncoding to controlEncoding)<br>
+     * 仅当控制通道为 ISO-8859-1（字节透明）时需要转换；否则 commons-net 会用 controlEncoding
+     * 自行编解码，路径应原样发送
      *
      * @param path 待转换编码的路径
      * @return 转换后的路径
      */
     public String encodeD2C(String path) {
-        return StringTool.convertEncode(path, ftpConfig.getDisplayEncoding(), ftpConfig.getControlEncoding());
+        return encodeD2C(path, ftpConfig);
     }
 
     /**
-     * ftp服务端编码转换成客户端程序使用的编码(controlEncoding to displayEncoding)
+     * ftp服务端编码转换成客户端程序使用的编码(controlEncoding to displayEncoding)<br>
+     * 仅当控制通道为 ISO-8859-1（字节透明）时需要转换；否则服务端返回的内容已被
+     * commons-net 按 controlEncoding 正确解码，无需再转换
      *
      * @param path 待转换编码的路径
      * @return 转换后的路径
      */
     public String encodeC2D(String path) {
-        return StringTool.convertEncode(path, ftpConfig.getControlEncoding(), ftpConfig.getDisplayEncoding());
+        return encodeC2D(path, ftpConfig);
     }
 
 
@@ -375,8 +390,8 @@ public abstract class BaseFTP implements UnifiedFTP {
      ************************************************************************************
      ###################################################################################*/
 
+
     static FTPClient ftpLogin(FTPConfig ftpConfig) throws Exception {
-        String errMsg = SI.$("${?}--与服务器建立连接失败，请检查用户名和密码是否正确！", ftpConfig.getServerInfo());
         FTPClient ftp = null;
         try {
             ftp = new FTPClient();
@@ -384,6 +399,10 @@ public abstract class BaseFTP implements UnifiedFTP {
             ftp.setDataTimeout(Duration.ofMillis(ftpConfig.getDataTimeout()));
             if (ftpConfig.getDefaultTimeout() != null) {
                 ftp.setDefaultTimeout((int) (long) ftpConfig.getDefaultTimeout());
+            }
+            ftp.setControlEncoding(ftpConfig.getControlEncoding());
+            if (ftpConfig.getProtocolCommandListener() != null) {
+                ftp.addProtocolCommandListener(ftpConfig.getProtocolCommandListener());
             }
             /*
              发起ftp连接
@@ -393,27 +412,40 @@ public abstract class BaseFTP implements UnifiedFTP {
             if (ftpConfig.getSoTimeout() != null) {
                 ftp.setSoTimeout((int) (long) ftpConfig.getSoTimeout());
             }
-            if (ftpConfig.getProtocolCommandListener() != null) {
-                ftp.addProtocolCommandListener(ftpConfig.getProtocolCommandListener());
-            }
 
             ftp.login(ftpConfig.getUsername(), ftpConfig.getPassword());
-            int reply = ftp.getReplyCode();
-            if (!FTPReply.isPositiveCompletion(reply)) {
-                close(ftp);
-                throw new RuntimeException(errMsg);
-            }
+        } catch (Exception e) {
+            close(ftp);
+            throw new GeneralException(e, "${?}--连接/登录失败：${?}", ftpConfig.getServerInfo(), friendlyMessage(e));
+        }
 
+        int reply = ftp.getReplyCode();
+        if (!FTPReply.isPositiveCompletion(reply)) {
+            close(ftp);
+            if (reply == 530) {
+                throw new GeneralException("${?}--登录失败：用户名或密码不正确(reply=530)！", ftpConfig.getServerInfo());
+            }
+            throw new GeneralException("${?}--服务器拒绝登录(reply=${?})，可能连接数超限或服务不可用！", ftpConfig.getServerInfo(), reply);
+        }
+
+        try {
             switch (ftpConfig.getFtpMode()) {
                 case PORT:
                     ftp.enterLocalActiveMode();
+                    break;
                 case PASV:
                     ftp.enterLocalPassiveMode();
+                    break;
+                default:
+                    break;
             }
 
-            ftp.setFileTransferMode(ftpConfig.getFileTransferMode());
-            ftp.setFileType(ftpConfig.getFileType());
-            ftp.setControlEncoding(ftpConfig.getControlEncoding());
+            boolean modeOk = ftp.setFileTransferMode(ftpConfig.getFileTransferMode());
+            boolean typeOk = ftp.setFileType(ftpConfig.getFileType());
+            if (!modeOk || !typeOk) {
+                log.warn("{} >>> 传输模式/类型设置可能未生效(reply={})：fileTransferMode={}, fileType={}",
+                        ftpConfig.getServerInfo(), ftp.getReplyCode(), ftpConfig.getFileTransferMode(), ftpConfig.getFileType());
+            }
             if (ftpConfig.getControlKeepAliveTimeout() != null) {
                 ftp.setControlKeepAliveTimeout(Duration.ofMillis(ftpConfig.getControlKeepAliveTimeout()));
             }
@@ -424,19 +456,17 @@ public abstract class BaseFTP implements UnifiedFTP {
             return ftp;
         } catch (Exception e) {
             close(ftp);
-            throw new RuntimeException(errMsg, e);
+            throw new GeneralException(e, "${?}--登录后初始化失败：${?}", ftpConfig.getServerInfo(), friendlyMessage(e));
         }
     }
 
     static FTPSClient ftpsLogin(FTPConfig ftpConfig) throws Exception {
-        String errMsg = SI.$("${?}--与服务器建立连接失败，请检查用户名和密码是否正确！", ftpConfig.getServerInfo());
         FTPSClient ftps = ftpConfig.getUseFtpsClient();
         try {
-            Boolean useExtendedMasterSecret = ftpConfig.getUseExtendedMasterSecret();
-            if (useExtendedMasterSecret != null) {
-                System.setProperty("jdk.tls.useExtendedMasterSecret", useExtendedMasterSecret.toString());
-            }
-
+            /*
+             jdk.tls.useExtendedMasterSecret 设置
+             */
+            applyUseExtendedMasterSecret(ftpConfig.getUseExtendedMasterSecret());
 
             if (ftps == null) {
                 SSLContext sslContext = ftpConfig.getSslContext();
@@ -457,6 +487,10 @@ public abstract class BaseFTP implements UnifiedFTP {
             if (ftpConfig.getDefaultTimeout() != null) {
                 ftps.setDefaultTimeout((int) (long) ftpConfig.getDefaultTimeout());
             }
+            ftps.setControlEncoding(ftpConfig.getControlEncoding());
+            if (ftpConfig.getProtocolCommandListener() != null) {
+                ftps.addProtocolCommandListener(ftpConfig.getProtocolCommandListener());
+            }
             /*
              发起ftps连接
              */
@@ -465,30 +499,43 @@ public abstract class BaseFTP implements UnifiedFTP {
             if (ftpConfig.getSoTimeout() != null) {
                 ftps.setSoTimeout((int) (long) ftpConfig.getSoTimeout());
             }
-            if (ftpConfig.getProtocolCommandListener() != null) {
-                ftps.addProtocolCommandListener(ftpConfig.getProtocolCommandListener());
-            }
 
             ftps.login(ftpConfig.getUsername(), ftpConfig.getPassword());
-            int reply = ftps.getReplyCode();
-            if (!FTPReply.isPositiveCompletion(reply)) {
-                close(ftps);
-                throw new RuntimeException(errMsg);
-            }
+        } catch (Exception e) {
+            close(ftps);
+            throw new GeneralException(e, "${?}--连接/登录失败：${?}", ftpConfig.getServerInfo(), friendlyMessage(e));
+        }
 
+        int reply = ftps.getReplyCode();
+        if (!FTPReply.isPositiveCompletion(reply)) {
+            close(ftps);
+            if (reply == 530) {
+                throw new GeneralException("${?}--登录失败：用户名或密码不正确(reply=530)！", ftpConfig.getServerInfo());
+            }
+            throw new GeneralException("${?}--服务器拒绝登录(reply=${?})，可能连接数超限或服务不可用！", ftpConfig.getServerInfo(), reply);
+        }
+
+        try {
             ftps.execPBSZ(0); // 设置保护缓冲区大小
             ftps.execPROT("P"); // 设置数据通道保护级别：P=私有（加密）
 
             switch (ftpConfig.getFtpMode()) {
                 case PORT:
                     ftps.enterLocalActiveMode();
+                    break;
                 case PASV:
                     ftps.enterLocalPassiveMode();
+                    break;
+                default:
+                    break;
             }
 
-            ftps.setFileTransferMode(ftpConfig.getFileTransferMode());
-            ftps.setFileType(ftpConfig.getFileType());
-            ftps.setControlEncoding(ftpConfig.getControlEncoding());
+            boolean modeOk = ftps.setFileTransferMode(ftpConfig.getFileTransferMode());
+            boolean typeOk = ftps.setFileType(ftpConfig.getFileType());
+            if (!modeOk || !typeOk) {
+                log.warn("{} >>> 传输模式/类型设置可能未生效(reply={})：fileTransferMode={}, fileType={}",
+                        ftpConfig.getServerInfo(), ftps.getReplyCode(), ftpConfig.getFileTransferMode(), ftpConfig.getFileType());
+            }
             if (ftpConfig.getControlKeepAliveTimeout() != null) {
                 ftps.setControlKeepAliveTimeout(Duration.ofMillis(ftpConfig.getControlKeepAliveTimeout()));
             }
@@ -499,13 +546,11 @@ public abstract class BaseFTP implements UnifiedFTP {
             return ftps;
         } catch (Exception e) {
             close(ftps);
-            throw new RuntimeException(errMsg, e);
+            throw new GeneralException(e, "${?}--登录后初始化失败：${?}", ftpConfig.getServerInfo(), friendlyMessage(e));
         }
     }
 
     static ChannelSftp sftpLogin(FTPConfig ftpConfig) throws Exception {
-        String errMsg = SI.$("${?}--与服务器建立连接失败，请检查用户名和密码是否正确！", ftpConfig.getServerInfo());
-
         Session session = null;
         ChannelSftp sftp = null;
         try {
@@ -528,7 +573,7 @@ public abstract class BaseFTP implements UnifiedFTP {
             } catch (Exception e1) {
             }
             close(sftp);
-            throw new RuntimeException(errMsg, e);
+            throw new GeneralException(e, "${?}--SFTP 连接/登录失败：${?}", ftpConfig.getServerInfo(), friendlyMessage(e));
         }
     }
 
@@ -550,7 +595,7 @@ public abstract class BaseFTP implements UnifiedFTP {
                 return NON_EXIST;
             }
 
-            throw new RuntimeException(e);
+            throw new GeneralException(e);
         }
     }
 
@@ -574,7 +619,7 @@ public abstract class BaseFTP implements UnifiedFTP {
                 return null;
             }
 
-            throw new RuntimeException(e);
+            throw new GeneralException(e);
         }
     }
 
@@ -763,11 +808,17 @@ public abstract class BaseFTP implements UnifiedFTP {
 
 
     static String encodeD2C(String path, FTPConfig ftpConfig) {
-        return StringTool.convertEncode(path, ftpConfig.getDisplayEncoding(), ftpConfig.getControlEncoding());
+        if (FTP.DEFAULT_CONTROL_ENCODING.equalsIgnoreCase(ftpConfig.getControlEncoding())) {
+            return StringTool.convertEncode(path, ftpConfig.getDisplayEncoding(), ftpConfig.getControlEncoding());
+        }
+        return path;
     }
 
     static String encodeC2D(String path, FTPConfig ftpConfig) {
-        return StringTool.convertEncode(path, ftpConfig.getControlEncoding(), ftpConfig.getDisplayEncoding());
+        if (FTP.DEFAULT_CONTROL_ENCODING.equalsIgnoreCase(ftpConfig.getControlEncoding())) {
+            return StringTool.convertEncode(path, ftpConfig.getControlEncoding(), ftpConfig.getDisplayEncoding());
+        }
+        return path;
     }
 
     /**
@@ -795,6 +846,81 @@ public abstract class BaseFTP implements UnifiedFTP {
                 Try.tcf(() -> sftp.disconnect(), false);
             }
         }
+    }
+
+
+    /**
+     * 设置 JVM 全局属性 {@code jdk.tls.useExtendedMasterSecret}。<br>
+     * 该属性在 TLS 相关类首次加载时读取一次，之后修改不再生效，因此进程内只在第一次调用时设置：
+     * <ul>
+     * <li>JVM 启动参数已指定时，以启动参数为准，配置值不同则告警</li>
+     * <li>后续调用若与已设置值不一致，告警并忽略</li>
+     * <li>更可靠的方式是在 JVM 启动参数中指定 {@code -Djdk.tls.useExtendedMasterSecret=<value>}</li>
+     * </ul>
+     *
+     * @param value {@code true}/{@code false}；{@code null} 则不设置
+     */
+    static void applyUseExtendedMasterSecret(Boolean value) {
+        if (value == null) return;
+        String desired = value.toString();
+        synchronized (EMS_LOCK) {
+            if (emsAppliedValue != null) {
+                if (!emsAppliedValue.equalsIgnoreCase(desired)) {
+                    log.warn("jdk.tls.useExtendedMasterSecret 已设置为 {}，忽略新值 {}。该属性为 JVM 全局配置" +
+                                    "（TLS 类首次加载时读取一次），建议在 JVM 启动参数 -D{}=<value> 中统一指定",
+                            emsAppliedValue, desired, EMS_PROPERTY);
+                }
+                return;
+            }
+
+            String existing = System.getProperty(EMS_PROPERTY);
+            if (existing != null) {
+                if (!existing.equalsIgnoreCase(desired)) {
+                    log.warn("JVM 已存在 jdk.tls.useExtendedMasterSecret={}，保留原值并忽略配置值 {}。" +
+                            "该属性为 JVM 全局配置，建议在 JVM 启动参数中统一指定", existing, desired);
+                }
+                emsAppliedValue = existing;
+                return;
+            }
+
+            System.setProperty(EMS_PROPERTY, desired);
+            emsAppliedValue = desired;
+            log.info("已设置 jdk.tls.useExtendedMasterSecret={}（JVM 全局配置，进程内首次设置生效；" +
+                    "若 JVM 中 TLS 已被使用过，本次设置可能无效）", desired);
+        }
+    }
+
+    /**
+     * 将连接/登录过程中的异常转换为人性化提示。<br>
+     * 覆盖高频异常类型；无法识别的不做猜测，原样输出“异常类名: message”摘要
+     *
+     * @param e 连接/登录过程中捕获的异常
+     * @return 人性化的失败原因描述
+     */
+    static String friendlyMessage(Throwable e) {
+        if (e instanceof UnknownHostException) {
+            return "无法解析主机名，请检查 IP/域名是否正确";
+        }
+        if (e instanceof ConnectException) {
+            return "端口不通或服务未启动";
+        }
+        if (e instanceof SocketTimeoutException) {
+            return "连接或应答超时（网络不通、防火墙拦截或超时设置过短）";
+        }
+        if (e instanceof SSLException) {
+            return "SSL/TLS 握手失败（协议版本不匹配或证书不受信任）";
+        }
+        if (e instanceof FTPConnectionClosedException) {
+            return "连接被服务器或中间设备关闭";
+        }
+        if (e instanceof JSchException) {
+            String msg = e.getMessage() == null ? "" : e.getMessage().toLowerCase();
+            if (msg.contains("auth fail") || msg.contains("auth cancel")) return "SSH 认证失败，用户名或密码错误";
+            if (msg.contains("timeout") || msg.contains("not established")) return "SSH 连接超时";
+            if (msg.contains("connection refused")) return "端口不通或服务未启动";
+            if (msg.contains("connection is closed by remote host")) return "连接被服务器关闭";
+        }
+        return e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
     }
 
 }

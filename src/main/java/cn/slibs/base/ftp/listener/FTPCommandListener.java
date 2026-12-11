@@ -101,7 +101,12 @@ public class FTPCommandListener implements ProtocolCommandListener {
     }
 
     private String encodeC2D(String message) {
-        return StringTool.convertEncode(message, controlEncoding, displayEncoding);
+        // 仅当控制通道按 ISO-8859-1 解码（字节透明）时，才需要还原成显示编码；
+        // 若 connect 前已将控制通道编码设为真实编码（如 GBK/UTF-8），消息已被正确解码，无需再转换
+        if (FTP.DEFAULT_CONTROL_ENCODING.equalsIgnoreCase(controlEncoding)) {
+            return StringTool.convertEncode(message, controlEncoding, displayEncoding);
+        }
+        return message;
     }
 
 }

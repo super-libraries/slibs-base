@@ -120,7 +120,7 @@ public class FTPTest extends FTPTestSupport {
     void testDownMultiFile() {
         long down = unifiedFTP.down("/创建（目录）))/测试目录1/安装包2022.exe", "C:\\Users\\GG\\Desktop\\临时文件\\ftp测试\\安装包2022.exe");
         System.out.println(down);
-        long down1 = unifiedFTP.down("/创建（目录）))/测试目录1/-安装包2019.exe", "C:\\Users\\GG\\Desktop\\临时文件\\ftp测试\\新下载-安装包2019.exe");
+        long down1 = unifiedFTP.down("/创建（目录）))/测试目录1/新下载-安装包2019.exe", "C:\\Users\\GG\\Desktop\\临时文件\\ftp测试\\新下载-安装包2019.exe");
         System.out.println(down1);
     }
 

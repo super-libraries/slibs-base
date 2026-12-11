@@ -67,7 +67,12 @@ public class FTPConfig {
      */
     private final String protocol;
     private final SSLContext sslContext;
-    /** 用于设置系统参数{@code System.setProperty("jdk.tls.useExtendedMasterSecret", "false");}，如果为{@code null}，则不设置 */
+    /**
+     * 用于设置 JVM 全局属性 {@code jdk.tls.useExtendedMasterSecret}，如果为{@code null}，则不设置。<br>
+     * <b>注意：</b>该属性为 JVM 全局配置，进程内只在第一次 FTPS 登录时设置（TLS 类首次加载后修改不再生效）；
+     * 与已设置的值或 JVM 启动参数不一致时告警并忽略。<br>
+     * 更可靠的方式：在 JVM 启动参数中指定 {@code -Djdk.tls.useExtendedMasterSecret=<value>}
+     */
     private final Boolean useExtendedMasterSecret;
     /**
      * 是否采用session重用的FTPS客户端。{@code false}采用 {@link FTPSClient}，否则采用{@link SSLSessionReuseFTPSClient} <br>
